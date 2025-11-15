@@ -1,0 +1,203 @@
+[
+    {
+        "id": "a1b2c3d4.e5f6a7",
+        "type": "tab",
+        "label": "Log Parser API",
+        "disabled": false,
+        "info": "This flow provides an API endpoint (/upload-log) to receive log file content, parse it, and send it to OpenSearch."
+    },
+    {
+        "id": "b1c2d3e4.f5a6b7",
+        "type": "http in",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "POST /upload-log endpoint",
+        "url": "/upload-log",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 170,
+        "y": 120,
+        "wires": [
+            [
+                "c1d2e3f4.a5b6c7",
+                "d1e2f3a4.b5c6d7"
+            ]
+        ]
+    },
+    {
+        "id": "c1d2e3f4.a5b6c7",
+        "type": "http response",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "Respond 202 (Accepted)",
+        "statusCode": "202",
+        "headers": {},
+        "x": 470,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "d1e2f3a4.b5c6d7",
+        "type": "split",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "Split lines",
+        "splt": "\\n",
+        "spltType": "str",
+        "arraySplt": 1,
+        "arraySpltType": "len",
+        "stream": false,
+        "addname": "",
+        "property": "payload",
+        "x": 170,
+        "y": 280,
+        "wires": [
+            [
+                "e1f2a3b4.c5d6e7"
+            ]
+        ]
+    },
+    {
+        "id": "e1f2a3b4.c5d6e7",
+        "type": "function",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "Parse Log Line",
+        "func": "msg.original_line = msg.payload;\nlet line = msg.payload;\n\n// Regex patterns\nconst alarmPattern = /^\\[([\\d:.]+)\\]\\s\\[ALARM\\]\\s*(.*)/;\n// Updated COM pattern to handle ~ at the end\nconst comPattern = /^\\[([\\d:.]+)\\]\\s\\[(COM (?:RECV|SEND|FILL))\\]\\s+([^|~]+)/;\n\nlet match;\n\n// 1. Check for ALARM\nmatch = line.match(alarmPattern);\nif (match) {\n    let message = match[2].trim(); // Trim whitespace\n    let error_kind = \"Unknown\";\n    \n    // More specific error parsing\n    if (message.includes(\"Sensor error\")) error_kind = \"Sensor Error\";\n    else if (message.includes(\"Runtime Error\")) error_kind = \"Runtime Error\";\n    else if (message.includes(\"Occupied Error\")) error_kind = \"Occupied Error\";\n    else if (message.includes(\"disconnected\")) error_kind = \"Disconnect\";\n    else if (message.includes(\"connected\")) error_kind = \"Connect\";\n    else if (message === \"\") error_kind = \"Empty Alarm\"; // Handle empty alarms\n\n    msg.payload = {\n        \"@timestamp\": new Date().toISOString(),\n        \"log_timestamp\": match[1],\n        \"type\": \"ALARM\",\n        \"message\": message,\n        \"error_kind\": error_kind,\n        \"source_file\": \"HTTP Upload\"\n    };\n    return msg;\n}\n\n// 2. Check for COM messages\nmatch = line.match(comPattern);\nif (match) {\n    let log_timestamp = match[1];\n    let com_direction = match[2];\n    // Split all parts and trim whitespace from each\n    let parts = match[3].split('|').map(s => s.trim());\n    \n    if (parts.length < 5) return null; // Not a valid message\n    \n    let message_type = parts[4];\n    // Handle the location part (e.g., \"000000//30\")\n    let locParts = (parts[5] || \"//\").split('//');\n    \n    let base_payload = {\n        \"@timestamp\": new Date().toISOString(),\n        \"log_timestamp\": log_timestamp,\n        \"com_direction\": com_direction,\n        \"telegram_id\": parts[0] || null,\n        \"interface_id\": parts[1] || null,\n        \"sequence_no\": parts[2] || null,\n        \"ack_flag\": parts[3] || null,\n        \"message_type_raw\": message_type,\n        \"source_location\": locParts[0] || null,\n        \"source_sub_location\": locParts[1] || null,\n        \"source_file\": \"HTTP Upload\"\n    };\n\n    switch (message_type) {\n        case \"SR\": // Status Request\n            msg.payload = {\n                ...base_payload,\n                \"type\": \"StatusRequest\",\n                \"status\": parts[6] || null, // e.g., \"X\"\n                \"error_code\": parts[7] || null // e.g., \"00\"\n            };\n            return msg;\n            \n        case \"TO\": // Transport Order\n            msg.payload = {\n                ...base_payload,\n                \"type\": \"TransportOrder\",\n                \"destination\": parts[6] || null,\n                \"tu_id\": parts[7] || null // This is TU ID1\n            };\n            return msg;\n            \n        case \"MP\": // Message Point / System Entered\n            msg.payload = {\n                ...base_payload,\n                \"type\": \"MessagePoint\",\n                \"destination\": parts[6] || null, // e.g., \"000000\" if system entered\n                \"tu_id\": parts[7] || null // This is TU ID1\n            };\n            return msg;\n            \n        case \"FL\": // Fill Level Telegram\n            msg.payload = {\n                ...base_payload,\n                \"type\": \"FillLevel\",\n                // Get all remaining parts as fill levels, filtering out empty strings\n                \"fill_levels\": parts.slice(6).filter(s => s.length > 0) \n            };\n            return msg;\n    }\n}\n\n// If no pattern matched, discard the line\nreturn null;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 280,
+        "wires": [
+            [
+                "f1a2b3c4.d5e6f7",
+                "g1h2i3j4.k5l6m7"
+            ]
+        ]
+    },
+    {
+        "id": "f1a2b3c4.d5e6f7",
+        "type": "debug",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "Parsed Output",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 580,
+        "y": 340,
+        "wires": []
+    },
+    {
+        "id": "g1h2i3j4.k5l6m7",
+        "type": "change",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "Set Headers",
+        "rules": [
+            {
+                "t": "set",
+                "p": "headers",
+                "pt": "msg",
+                "to": "{}",
+                "tot": "json"
+            },
+            {
+                "t": "set",
+                "p": "headers.Content-Type",
+                "pt": "msg",
+                "to": "application/json",
+                "tot": "str"
+            }
+        ],
+        "action": "",
+        "property": "",
+        "from": "",
+        "to": "",
+        "reg": false,
+        "x": 550,
+        "y": 280,
+        "wires": [
+            [
+                "h1i2j3k4.l5m6n7"
+            ]
+        ]
+    },
+    {
+        "id": "h1i2j3k4.l5m6n7",
+        "type": "http request",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "Send to OpenSearch",
+        "method": "POST",
+        "ret": "txt",
+        "paytoqs": "ignore",
+        "url": "http://opensearch:9200/log-parser-index/_doc",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "none",
+        "senderr": false,
+        "headers": [],
+        "x": 800,
+        "y": 280,
+        "wires": [
+            [
+                "i1j2k3l4.m5n6o7"
+            ]
+        ]
+    },
+    {
+        "id": "i1j2k3l4.m5n6o7",
+        "type": "debug",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "OpenSearch Response",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1090,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "j1k2l3m4.n5o6p7",
+        "type": "catch",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "Catch Errors",
+        "scope": null,
+        "uncaught": false,
+        "x": 510,
+        "y": 620,
+        "wires": [
+            [
+                "k1l2m3n4.o5p6q7"
+            ]
+        ]
+    },
+    {
+        "id": "k1l2m3n4.o5p6q7",
+        "type": "debug",
+        "z": "a1b2c3d4.e5f6a7",
+        "name": "!! FLOW ERROR !!",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": true,
+        "complete": "true",
+        "targetType": "full",
+        "statusVal": "error.message",
+        "statusType": "msg",
+        "x": 730,
+        "y": 400,
+        "wires": []
+    }
+]

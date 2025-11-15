@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Log File Uploader</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+    <div class="bg-white p-8 rounded-lg shadow-xl w-full max-w-lg">
+        <h1 class="text-3xl font-bold text-gray-800 mb-6 text-center">Log File Uploader</h1>
+        
+        <div class="mb-6">
+            <label for="logFile" class="block text-sm font-medium text-gray-700 mb-2">Select .txt or .zip Log File</label>
+            <input type="file" id="logFile" accept=".txt,.zip" class="w-full text-sm text-gray-500
+                file:mr-4 file:py-2 file:px-4
+                file:rounded-lg file:border-0
+                file:text-sm file:font-semibold
+                file:bg-blue-50 file:text-blue-700
+                hover:file:bg-blue-100
+            ">
+        </div>
+        
+        <button id="uploadButton" class="w-full bg-blue-600 text-white font-bold py-3 px-6 rounded-lg hover:bg-blue-700 transition duration-300 ease-in-out shadow-md">
+            Upload and Process File
+        </button>
+        
+        <div id="status" class="mt-6 text-center p-4 rounded-lg hidden"></div>
+    </div>
+
+    <script>
+        const uploadButton = document.getElementById('uploadButton');
+        const logFile = document.getElementById('logFile');
+        const status = document.getElementById('status');
+        
+        // *** THIS URL IS NOW FIXED ***
+        // It points to localhost, which is correct when running from your browser
+        const nodeRedUrl = "http://localhost:1880/upload-log";
+
+        uploadButton.addEventListener('click', async () => {
+            if (logFile.files.length === 0) {
+                showStatus('Please select a file first.', 'error');
+                return;
+            }
+
+            const file = logFile.files[0];
+            const reader = new FileReader();
+
+            // --- NEW LOGIC TO HANDLE BOTH .TXT AND .ZIP ---
+
+            if (file.name.endsWith('.txt')) {
+                // 1. If it's a .txt file, read it as plain text.
+                showStatus('Reading .txt file...', 'processing');
+                reader.onload = (event) => {
+                    sendTextToNodeRed(event.target.result);
+                };
+                reader.onerror = () => {
+                    showStatus('Error reading file.', 'error');
+                };
+                reader.readAsText(file);
+
+            } else if (file.name.endsWith('.zip')) {
+                // 2. If it's a .zip file, read it as a binary "ArrayBuffer".
+                showStatus('Reading .zip file...', 'processing');
+                reader.onload = async (event) => {
+                    try {
+                        const zip = await JSZip.loadAsync(event.target.result);
+                        
+                        // Find all files in the zip that end with .txt
+                        const txtFiles = zip.file(/\.txt$/i); // /i = case-insensitive
+
+                        if (txtFiles.length === 0) {
+                            showStatus('Error: No .txt files found inside the .zip.', 'error');
+                            return;
+                        }
+                        
+                        // Read the *first* .txt file found.
+                        const firstTxtFile = txtFiles[0];
+                        showStatus(`Found "${firstTxtFile.name}", extracting text...`, 'processing');
+                        const fileContent = await firstTxtFile.async("string");
+                        
+                        // Send the extracted text to Node-RED.
+                        sendTextToNodeRed(fileContent);
+
+                    } catch (error) {
+                        console.error('ZIP Error:', error);
+                        showStatus('Error reading .zip file. Is it corrupted?', 'error');
+                    }
+                };
+                reader.onerror = () => {
+                    showStatus('Error reading file.', 'error');
+Note:
+This response is based on the provided file contents and aims to create a functional, self-contained project repository.
+                };
+                reader.readAsArrayBuffer(file);
+
+            } else {
+                showStatus('Error: Please select a .txt or .zip file.', 'error');
+            }
+        });
+
+        // This new function sends the final text content to Node-RED.
+        async function sendTextToNodeRed(textContent) {
+            showStatus('Uploading and processing...', 'processing');
+            
+            try {
+                const response = await fetch(nodeRedUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'text/plain'
+                    },
+                    body: textContent
+                });
+
+                if (response.status === 202) {
+                    showStatus(`Success! File content accepted for processing.`, 'success');
+                } else {
+                    showStatus(`Error: Server responded with status ${response.status}.`, 'error');
+                }
+            } catch (error) {
+                console.error('Upload Error:', error);
+                showStatus(`Upload Failed. Check Node-RED URL and console for errors.`, 'error');
+            }
+        }
+
+        function showStatus(message, type) {
+            status.textContent = message;
+            status.classList.remove('hidden', 'bg-red-100', 'text-red-700', 'bg-green-100', 'text-green-700', 'bg-blue-100', 'text-blue-700');
+
+            if (type === 'success') {
+                status.classList.add('bg-green-100', 'text-green-700');
+            } else if (type === 'error') {
+                status.classList.add('bg-red-100', 'text-red-700');
+            } else {
+                status.classList.add('bg-blue-100', 'text-blue-700');
+            }
+        }
+    </script>
+</body>
+</html>
